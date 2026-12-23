@@ -13,7 +13,7 @@ from services.document_store import DocumentNotFound, DocumentStore
 from services.pages import join_pages
 from services.pdf_extractor import extract_pdf_pages
 from services.ocr import extract_image_pages
-from services.summarizer import generate_summary
+from services.summarizer import LENGTH_INSTRUCTIONS, Summary, generate_summary
 
 
 CLEANUP_SECONDS = 60
@@ -163,10 +163,6 @@ def extract_text(file: UploadFile = File(...)):
             "filename": file.filename,
             "text": text,
             "characters": len(text),
-            "pages": [
-                {"number": page.number, "text": page.text}
-                for page in pages
-            ],
         }
 
     except HTTPException:
@@ -179,15 +175,28 @@ def extract_text(file: UploadFile = File(...)):
         )
 
 
+def explain_gemini_error(error: APIError) -> HTTPException:
+    if error.code == 429:
+        return HTTPException(
+            status_code=429,
+            detail="The free usage limit has been reached. Please try again later."
+        )
+
+    return HTTPException(
+        status_code=502,
+        detail="The AI service is not available right now. Please try again."
+    )
+
+
 @app.post("/api/summarize")
-def summarize_document(request: SummaryRequest):
+def summarize_document(request: SummaryRequest) -> Summary:
     if not request.text.strip():
         raise HTTPException(
             status_code=400,
             detail="No document text provided."
         )
 
-    if request.length not in ["short", "medium", "long"]:
+    if request.length not in LENGTH_INSTRUCTIONS:
         raise HTTPException(
             status_code=400,
             detail="Summary length must be short, medium, or long."
@@ -201,10 +210,13 @@ def summarize_document(request: SummaryRequest):
 
         return result
 
+    except APIError as error:
+        raise explain_gemini_error(error)
+
     except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Unable to extract text from this document."
+            detail="Unable to summarize this document. Please try again."
         )
 
 
@@ -230,16 +242,7 @@ def ask_question(request: QuestionRequest) -> CheckedAnswer:
         )
 
     except APIError as error:
-        if error.code == 429:
-            raise HTTPException(
-                status_code=429,
-                detail="The free usage limit has been reached. Please try again later."
-            )
-
-        raise HTTPException(
-            status_code=502,
-            detail="The AI service is not available right now. Please try again."
-        )
+        raise explain_gemini_error(error)
 
     except Exception:
         raise HTTPException(

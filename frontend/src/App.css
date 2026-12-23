@@ -91,7 +91,7 @@ input {
 .upload-box span {
   display: block;
   margin-bottom: 16px;
-  color: #888888;
+  color: #666666;
   font-size: 15px;
 }
 
@@ -104,6 +104,27 @@ input {
   font-size: 15px;
   font-weight: 500;
   cursor: pointer;
+}
+
+.browse-button.disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Hidden from view, but still reachable with the keyboard. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+:focus-visible,
+.browse-button:has(:focus-visible) {
+  outline: 3px solid #111111;
+  outline-offset: 3px;
 }
 
 .file-info {
@@ -191,6 +212,10 @@ input {
   text-align: center;
 }
 
+.message:empty {
+  display: none;
+}
+
 .results {
   margin-top: 30px;
 }
@@ -218,6 +243,7 @@ input {
   font-weight: 400;
   line-height: 1.7;
   text-align: left;
+  white-space: pre-line;
 }
 
 .result-card ul {
@@ -234,6 +260,124 @@ input {
   font-weight: 400;
   line-height: 1.6;
   text-align: left;
+}
+
+.question-form label {
+  display: block;
+  margin-bottom: 8px;
+  color: #111111;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.question-row {
+  display: flex;
+  gap: 10px;
+}
+
+.question-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #767676;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #111111;
+  font-size: 16px;
+}
+
+.question-row button {
+  padding: 11px 22px;
+  border: none;
+  border-radius: 8px;
+  background: #111111;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.suggestions {
+  margin-top: 18px;
+}
+
+.suggestions h3 {
+  margin: 0 0 8px;
+  color: #555555;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.suggestions button,
+.small-button {
+  border: 1px solid #767676;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #111111;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.suggestions button {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.small-button {
+  margin: 12px 8px 0 0;
+  padding: 7px 12px;
+  font-weight: 500;
+}
+
+.suggestions button:hover:not(:disabled),
+.small-button:hover:not(:disabled) {
+  background: #f5f5f5;
+}
+
+.small-button[aria-expanded="true"] {
+  border-color: #111111;
+  background: #111111;
+  color: #ffffff;
+}
+
+.question-row button:disabled,
+.suggestions button:disabled,
+.small-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.exchange {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid #e2e2e2;
+  overflow-wrap: anywhere;
+}
+
+.exchange h3 {
+  margin: 0 0 8px;
+  color: #111111;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.exchange .message {
+  text-align: left;
+}
+
+.citations blockquote {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-left: 3px solid #111111;
+  background: #f5f5f5;
+  color: #333333;
+  font-size: 15px;
+  line-height: 1.6;
 }
 
 .loading {
@@ -259,7 +403,7 @@ input {
   gap: 12px;
   margin-top: 28px;
   padding: 10px;
-  color: #777777;
+  color: #5f5f5f;
   font-size: 13px;
   text-align: center;
 }

@@ -3,6 +3,8 @@ import time
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+from google.genai.errors import APIError
+import pytest
 
 import main
 from main import app
@@ -20,7 +22,7 @@ def upload(file_bytes, name="sample.pdf", content_type="application/pdf"):
     )
 
 
-def test_extract_returns_joined_text_and_pages():
+def test_extract_returns_joined_text_and_stores_pages():
     response = upload(make_pdf(("text", "One"), ("blank", ""), ("text", "Three")))
 
     body = response.json()
@@ -32,11 +34,6 @@ def test_extract_returns_joined_text_and_pages():
         "filename": "sample.pdf",
         "text": "One\n\nThree",
         "characters": 10,
-        "pages": [
-            {"number": 1, "text": "One"},
-            {"number": 2, "text": ""},
-            {"number": 3, "text": "Three"},
-        ],
     }
 
 
@@ -44,7 +41,8 @@ def test_extract_reads_an_image_as_page_one():
     response = upload(make_image("Hello image"), "photo.png", "image/png")
 
     assert response.status_code == 200
-    assert [page["number"] for page in response.json()["pages"]] == [1]
+    pages = main.store.get(response.json()["document_id"]).pages
+    assert [page.number for page in pages] == [1]
 
 
 def test_extract_explains_when_a_document_has_no_text():
@@ -62,7 +60,8 @@ def test_extracted_text_can_be_summarized(monkeypatch):
     def fake_gemini(*, model, contents, config):
         calls.append((contents, config.system_instruction))
         return SimpleNamespace(
-            text='{"summary": "Short.", "key_points": ["A", "B"]}'
+            text='{"summary": "Short.", "key_points": ["A", "B"], '
+            '"questions": ["Q1?", "Q2?", "Q3?", "Q4?"]}'
         )
 
     monkeypatch.setattr(
@@ -73,7 +72,11 @@ def test_extracted_text_can_be_summarized(monkeypatch):
     response = api.post("/api/summarize", json={"text": text, "length": "short"})
 
     assert response.status_code == 200
-    assert response.json() == {"summary": "Short.", "key_points": ["A", "B"]}
+    assert response.json() == {
+        "summary": "Short.",
+        "key_points": ["A", "B"],
+        "questions": ["Q1?", "Q2?", "Q3?"],
+    }
 
     document, rules = calls[0]
     assert document == "One\n\nTwo"
@@ -126,3 +129,24 @@ def test_old_documents_are_deleted_without_any_visitors(monkeypatch):
             time.sleep(0.01)
 
     assert main.store.documents == {}
+
+
+@pytest.mark.parametrize(
+    "failure, status, message",
+    [
+        (APIError(429, {}), 429, "free usage limit"),
+        (APIError(503, {}), 502, "AI service is not available"),
+        (RuntimeError("invalid reply"), 500, "Unable to summarize"),
+    ],
+)
+def test_summary_errors_say_what_went_wrong(
+    monkeypatch, failure, status, message
+):
+    def fail(**kwargs):
+        raise failure
+
+    monkeypatch.setattr(gemini.client.models, "generate_content", fail)
+    response = api.post("/api/summarize", json={"text": "Hello"})
+
+    assert response.status_code == status
+    assert message in response.json()["detail"]
