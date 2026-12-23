@@ -27,6 +27,7 @@ function Questions({ suggestions, exchanges, onAsk, onRetry }) {
             id="question"
             type="text"
             autoComplete="off"
+            maxLength={500}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
           />

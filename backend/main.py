@@ -10,15 +10,24 @@ from starlette.formparsers import MultiPartParser
 
 from services.answerer import CheckedAnswer, answer_question
 from services.document_store import DocumentNotFound, DocumentStore
+from services.limits import (
+    MAX_QUESTION_CHARACTERS,
+    MAX_REQUESTS,
+    MAX_SUMMARY_CHARACTERS,
+    REQUEST_WINDOW_SECONDS,
+    LimitExceeded,
+)
 from services.pages import join_pages
 from services.pdf_extractor import extract_pdf_pages
 from services.ocr import extract_image_pages
+from services.rate_limiter import RateLimiter
 from services.summarizer import LENGTH_INSTRUCTIONS, Summary, generate_summary
 
 
 CLEANUP_SECONDS = 60
 
 store = DocumentStore()
+rate_limiter = RateLimiter(MAX_REQUESTS, REQUEST_WINDOW_SECONDS)
 
 
 async def remove_expired_documents():
@@ -54,9 +63,29 @@ ALLOWED_TYPES = [
 ]
 
 
+def get_visitor(request: Request) -> str:
+    """Return the visitor's IP address.
+
+    On Render, every request comes through Cloudflare, which puts the real
+    address in this header and overwrites whatever the visitor sent. The better
+    known X-Forwarded-For is not used, because a visitor can fake it.
+    """
+    address = request.headers.get("cf-connecting-ip")
+
+    return address or (request.client.host if request.client else "unknown")
+
+
+async def refuse(request: Request, status: int, message: str) -> JSONResponse:
+    # Read and throw away the data, so the browser gets to see the error.
+    async for _ in request.stream():
+        pass
+
+    return JSONResponse({"detail": message}, status_code=status)
+
+
 @app.middleware("http")
-async def limit_request_size(request: Request, call_next):
-    """Refuse a request that is too large before it is kept in memory."""
+async def limit_requests(request: Request, call_next):
+    """Refuse too many or too large requests before they are kept in memory."""
     if request.method == "POST":
         size = request.headers.get("content-length")
 
@@ -65,14 +94,13 @@ async def limit_request_size(request: Request, call_next):
                 {"detail": "The request size is missing."}, status_code=411
             )
 
-        if int(size) > MAX_REQUEST_SIZE:
-            # Read and throw away the data, so the browser gets to see the error.
-            async for _ in request.stream():
-                pass
-
-            return JSONResponse(
-                {"detail": "File size must be less than 10 MB."}, status_code=400
+        if not rate_limiter.allow(get_visitor(request)):
+            return await refuse(
+                request, 429, "Too many requests. Please try again in a few minutes."
             )
+
+        if int(size) > MAX_REQUEST_SIZE:
+            return await refuse(request, 400, "File size must be less than 10 MB.")
 
     return await call_next(request)
 
@@ -158,6 +186,9 @@ def extract_text(file: UploadFile = File(...)):
                 detail="Could not extract any text from the document."
             )
 
+        if len(text) > MAX_SUMMARY_CHARACTERS:
+            raise LimitExceeded("This document has too much text to summarize.")
+
         return {
             "document_id": store.add(pages),
             "filename": file.filename,
@@ -167,6 +198,12 @@ def extract_text(file: UploadFile = File(...)):
 
     except HTTPException:
         raise
+
+    except LimitExceeded as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
     except Exception:
         raise HTTPException(
@@ -194,6 +231,12 @@ def summarize_document(request: SummaryRequest) -> Summary:
         raise HTTPException(
             status_code=400,
             detail="No document text provided."
+        )
+
+    if len(request.text) > MAX_SUMMARY_CHARACTERS:
+        raise HTTPException(
+            status_code=400,
+            detail="This document has too much text to summarize."
         )
 
     if request.length not in LENGTH_INSTRUCTIONS:
@@ -228,6 +271,12 @@ def ask_question(request: QuestionRequest) -> CheckedAnswer:
         raise HTTPException(
             status_code=400,
             detail="Please enter a question."
+        )
+
+    if len(question) > MAX_QUESTION_CHARACTERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Your question can have at most {MAX_QUESTION_CHARACTERS} characters."
         )
 
     try:

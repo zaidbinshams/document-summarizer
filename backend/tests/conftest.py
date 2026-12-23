@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 import pymupdf
 import pytest
 
+import main
 from services import gemini
 
 
@@ -55,6 +56,12 @@ def fake_embeddings(monkeypatch):
     monkeypatch.setattr(gemini.client.models, "embed_content", embed_content)
 
     return calls
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limiter():
+    """Stop one test from using up the requests of the next."""
+    main.rate_limiter.requests.clear()
 
 
 def make_image(text: str) -> bytes:

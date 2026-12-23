@@ -15,7 +15,7 @@ function SlowNotice() {
   return (
     <p className="message" role="status">
       {visible &&
-        "Still working. If the server was asleep, it needs about a minute to start. Scanned pages also take longer."}
+        "Still working. If the server was asleep, it needs about a minute to start. Each scanned page can take up to a minute too."}
     </p>
   );
 }
