@@ -3,8 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import pytesseract
 
-from services.pdf_extractor import extract_pdf_text
-from services.ocr import extract_image_text
+from services.pages import join_pages
+from services.pdf_extractor import extract_pdf_pages
+from services.ocr import extract_image_pages
 from services.summarizer import generate_summary
 
 
@@ -51,8 +52,10 @@ def health():
         "status": "ok"
     }
 
+# These two endpoints do slow work, so they use "def" instead of "async def".
+# FastAPI then runs them in a separate thread, and other requests need not wait.
 @app.post("/api/extract")
-async def extract_text(file: UploadFile = File(...)):
+def extract_text(file: UploadFile = File(...)):
     if not file.filename:
         raise HTTPException(
             status_code=400,
@@ -65,7 +68,7 @@ async def extract_text(file: UploadFile = File(...)):
             detail="Only PDF, JPG, PNG and WEBP files are supported."
         )
 
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
 
     if not file_bytes:
         raise HTTPException(
@@ -81,9 +84,11 @@ async def extract_text(file: UploadFile = File(...)):
 
     try:
         if file.content_type == "application/pdf":
-            text = extract_pdf_text(file_bytes)
+            pages = extract_pdf_pages(file_bytes)
         else:
-            text = extract_image_text(file_bytes)
+            pages = extract_image_pages(file_bytes)
+
+        text = join_pages(pages)
 
         if not text:
             raise HTTPException(
@@ -95,6 +100,10 @@ async def extract_text(file: UploadFile = File(...)):
             "filename": file.filename,
             "text": text,
             "characters": len(text),
+            "pages": [
+                {"number": page.number, "text": page.text}
+                for page in pages
+            ],
         }
 
     except HTTPException:
@@ -108,7 +117,7 @@ async def extract_text(file: UploadFile = File(...)):
 
 
 @app.post("/api/summarize")
-async def summarize_document(request: SummaryRequest):
+def summarize_document(request: SummaryRequest):
     if not request.text.strip():
         raise HTTPException(
             status_code=400,

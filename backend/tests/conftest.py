@@ -1,0 +1,50 @@
+import os
+
+# The app refuses to start without a key. This fake one must be set before the
+# app is imported, and it wins over a real key in backend/.env.
+os.environ["GEMINI_API_KEY"] = "fake-key-for-tests"
+
+from io import BytesIO
+
+from PIL import Image, ImageDraw, ImageFont
+import pymupdf
+import pytest
+
+from services import summarizer
+
+
+@pytest.fixture(autouse=True)
+def no_real_gemini_calls(monkeypatch):
+    """Make a test fail if it forgets to replace Gemini with a fake."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("A test tried to call the real Gemini API")
+
+    monkeypatch.setattr(summarizer.client.models, "generate_content", refuse)
+
+
+def make_image(text: str) -> bytes:
+    """Return a PNG picture of the text, like a scan."""
+    image = Image.new("RGB", (1200, 400), "white")
+    font = ImageFont.load_default(size=60)
+    ImageDraw.Draw(image).text((60, 150), text, fill="black", font=font)
+
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def make_pdf(*pages: tuple[str, str]) -> bytes:
+    """Build a PDF from (kind, text) pairs: "text", "scan" or "blank"."""
+    with pymupdf.open() as document:
+        for kind, text in pages:
+            page = document.new_page()
+
+            if kind == "text":
+                page.insert_text((72, 100), text, fontsize=14)
+            elif kind == "scan":
+                page.insert_image(
+                    pymupdf.Rect(50, 100, 550, 267), stream=make_image(text)
+                )
+
+        return document.tobytes()

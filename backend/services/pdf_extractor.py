@@ -1,38 +1,45 @@
-import fitz
 from io import BytesIO
+from threading import Lock
 
 from PIL import Image
+import pymupdf
 import pytesseract
 
+from services.pages import Page
 
-def extract_pdf_text(file_bytes: bytes) -> str:
-    document = fitz.open(stream=file_bytes, filetype="pdf")
 
-    text = []
+# PyMuPDF must not be used by several threads at once. Reading one PDF at a
+# time also keeps memory use low, because OCR turns pages into large images.
+pdf_lock = Lock()
 
-    for page in document:
-        page_text = page.get_text("text")
 
-        if page_text.strip():
-            text.append(page_text.strip())
+def extract_pdf_pages(file_bytes: bytes) -> list[Page]:
+    """Return every page in order.
 
-    extracted_text = "\n\n".join(text).strip()
+    A page with no text is kept, with an empty text, so the numbers of the
+    pages after it stay correct.
+    """
+    with pdf_lock:
+        with pymupdf.open(stream=file_bytes, filetype="pdf") as document:
+            return [
+                Page(number=number, text=read_page(page))
+                for number, page in enumerate(document, start=1)
+            ]
 
-    if extracted_text:
-        document.close()
-        return extracted_text
 
-    ocr_text = []
+def read_page(page: pymupdf.Page) -> str:
+    """Use the page's own text, or OCR if it has none (a scanned page)."""
+    text = page.get_text("text").strip()
 
-    for page in document:
-        pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2))
-        image = Image.open(BytesIO(pixmap.tobytes("png")))
+    if text:
+        return text
 
-        page_text = pytesseract.image_to_string(image).strip()
+    return ocr_page(page)
 
-        if page_text:
-            ocr_text.append(page_text)
 
-    document.close()
+def ocr_page(page: pymupdf.Page) -> str:
+    # Draw the page at twice its normal size, so small letters are readable.
+    pixmap = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
+    image = Image.open(BytesIO(pixmap.tobytes("png")))
 
-    return "\n\n".join(ocr_text).strip()
+    return pytesseract.image_to_string(image).strip()
