@@ -132,6 +132,6 @@ The tests never call Gemini. GitHub Actions runs them, together with the fronten
 
 ## License
 
-Copyright (C) 2026 [zaidbinshams](https://github.com/zaidbinshams)
+Copyright (C) 2026 [Zaid Bin Shams](https://github.com/zaidbinshams)
 
 This project is licensed under the [GNU Affero General Public License v3.0](LICENSE). It uses [PyMuPDF](https://github.com/pymupdf/PyMuPDF), which is available under the same license. If you run a changed version for others, including as a website, you must offer them its source code.
