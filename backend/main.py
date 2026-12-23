@@ -4,10 +4,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from google.genai.errors import APIError
 from pydantic import BaseModel
 from starlette.formparsers import MultiPartParser
 
-from services.document_store import DocumentStore
+from services.answerer import CheckedAnswer, answer_question
+from services.document_store import DocumentNotFound, DocumentStore
 from services.pages import join_pages
 from services.pdf_extractor import extract_pdf_pages
 from services.ocr import extract_image_pages
@@ -94,6 +96,11 @@ class SummaryRequest(BaseModel):
     length: str = "medium"
 
 
+class QuestionRequest(BaseModel):
+    document_id: str
+    question: str
+
+
 @app.get("/")
 def root():
     return {
@@ -107,7 +114,7 @@ def health():
         "status": "ok"
     }
 
-# These two endpoints do slow work, so they use "def" instead of "async def".
+# The endpoints below do slow work, so they use "def" instead of "async def".
 # FastAPI then runs them in a separate thread, and other requests need not wait.
 @app.post("/api/extract")
 def extract_text(file: UploadFile = File(...)):
@@ -198,4 +205,44 @@ def summarize_document(request: SummaryRequest):
         raise HTTPException(
             status_code=500,
             detail="Unable to extract text from this document."
+        )
+
+
+@app.post("/api/ask")
+def ask_question(request: QuestionRequest) -> CheckedAnswer:
+    question = request.question.strip()
+
+    if not question:
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter a question."
+        )
+
+    try:
+        document = store.get(request.document_id)
+
+        return answer_question(document, question)
+
+    except DocumentNotFound as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        )
+
+    except APIError as error:
+        if error.code == 429:
+            raise HTTPException(
+                status_code=429,
+                detail="The free usage limit has been reached. Please try again later."
+            )
+
+        raise HTTPException(
+            status_code=502,
+            detail="The AI service is not available right now. Please try again."
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to answer this question. Please try again."
         )

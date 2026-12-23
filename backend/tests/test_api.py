@@ -57,10 +57,10 @@ def test_extract_explains_when_a_document_has_no_text():
 
 
 def test_extracted_text_can_be_summarized(monkeypatch):
-    prompts = []
+    calls = []
 
     def fake_gemini(*, model, contents, config):
-        prompts.append(contents)
+        calls.append((contents, config.system_instruction))
         return SimpleNamespace(
             text='{"summary": "Short.", "key_points": ["A", "B"]}'
         )
@@ -74,7 +74,10 @@ def test_extracted_text_can_be_summarized(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"summary": "Short.", "key_points": ["A", "B"]}
-    assert "One\n\nTwo" in prompts[0]
+
+    document, rules = calls[0]
+    assert document == "One\n\nTwo"
+    assert "around 100 words" in rules
 
 
 def test_uploads_never_touch_the_disk(monkeypatch):
