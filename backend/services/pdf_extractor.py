@@ -1,10 +1,8 @@
-from io import BytesIO
 from threading import Lock
 
-from PIL import Image
 import pymupdf
-import pytesseract
 
+from services.ocr import read_png
 from services.pages import Page
 
 
@@ -40,6 +38,5 @@ def read_page(page: pymupdf.Page) -> str:
 def ocr_page(page: pymupdf.Page) -> str:
     # Draw the page at twice its normal size, so small letters are readable.
     pixmap = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
-    image = Image.open(BytesIO(pixmap.tobytes("png")))
 
-    return pytesseract.image_to_string(image).strip()
+    return read_png(pixmap.tobytes("png"))

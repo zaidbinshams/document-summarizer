@@ -1,17 +1,48 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-import pytesseract
+import asyncio
+from contextlib import asynccontextmanager
 
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from starlette.formparsers import MultiPartParser
+
+from services.document_store import DocumentStore
 from services.pages import join_pages
 from services.pdf_extractor import extract_pdf_pages
 from services.ocr import extract_image_pages
 from services.summarizer import generate_summary
 
 
-app = FastAPI(title="Document Summary Assistant")
+CLEANUP_SECONDS = 60
+
+store = DocumentStore()
+
+
+async def remove_expired_documents():
+    """Delete old documents even when nobody is using the site."""
+    while True:
+        await asyncio.sleep(CLEANUP_SECONDS)
+        store.remove_expired()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    cleanup = asyncio.create_task(remove_expired_documents())
+    yield
+    cleanup.cancel()
+
+
+app = FastAPI(title="Document Summary Assistant", lifespan=lifespan)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
+
+# An upload is slightly larger than its file, because of the form around it.
+MAX_REQUEST_SIZE = MAX_FILE_SIZE + 64 * 1024
+
+# By default, files over 1 MB are moved to a temporary file on disk. Keep every
+# accepted upload in memory instead: documents must never be written to disk.
+MultiPartParser.spool_max_size = MAX_REQUEST_SIZE
 
 ALLOWED_TYPES = [
     "application/pdf",
@@ -21,6 +52,30 @@ ALLOWED_TYPES = [
 ]
 
 
+@app.middleware("http")
+async def limit_request_size(request: Request, call_next):
+    """Refuse a request that is too large before it is kept in memory."""
+    if request.method == "POST":
+        size = request.headers.get("content-length")
+
+        if size is None:
+            return JSONResponse(
+                {"detail": "The request size is missing."}, status_code=411
+            )
+
+        if int(size) > MAX_REQUEST_SIZE:
+            # Read and throw away the data, so the browser gets to see the error.
+            async for _ in request.stream():
+                pass
+
+            return JSONResponse(
+                {"detail": "File size must be less than 10 MB."}, status_code=400
+            )
+
+    return await call_next(request)
+
+
+# Added last, so that the errors above also reach the browser.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -97,6 +152,7 @@ def extract_text(file: UploadFile = File(...)):
             )
 
         return {
+            "document_id": store.add(pages),
             "filename": file.filename,
             "text": text,
             "characters": len(text),

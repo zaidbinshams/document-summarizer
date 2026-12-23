@@ -5,12 +5,15 @@ import os
 os.environ["GEMINI_API_KEY"] = "fake-key-for-tests"
 
 from io import BytesIO
+import re
+from types import SimpleNamespace
+import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 import pymupdf
 import pytest
 
-from services import summarizer
+from services import gemini
 
 
 @pytest.fixture(autouse=True)
@@ -20,7 +23,38 @@ def no_real_gemini_calls(monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("A test tried to call the real Gemini API")
 
-    monkeypatch.setattr(summarizer.client.models, "generate_content", refuse)
+    monkeypatch.setattr(gemini.client.models, "generate_content", refuse)
+    monkeypatch.setattr(gemini.client.models, "embed_content", refuse)
+
+
+@pytest.fixture
+def fake_embeddings(monkeypatch):
+    """Replace the embedding model, and return the list of calls made to it.
+
+    Each word adds 1 at a position chosen by its spelling, so texts that share
+    words get similar vectors. That is enough to test the search itself.
+    """
+    calls = []
+
+    def embed_content(*, model, contents, config):
+        prompts = [content.parts[0].text for content in contents]
+        calls.append(prompts)
+        embeddings = []
+
+        for prompt in prompts:
+            values = [0.0] * config.output_dimensionality
+
+            # Leave out the instructions before the last "|".
+            for word in re.findall(r"\w+", prompt.split("|")[-1].lower()):
+                values[zlib.crc32(word.encode()) % len(values)] += 1.0
+
+            embeddings.append(SimpleNamespace(values=values))
+
+        return SimpleNamespace(embeddings=embeddings)
+
+    monkeypatch.setattr(gemini.client.models, "embed_content", embed_content)
+
+    return calls
 
 
 def make_image(text: str) -> bytes:

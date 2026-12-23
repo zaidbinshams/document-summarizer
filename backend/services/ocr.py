@@ -1,27 +1,35 @@
 from io import BytesIO
-import shutil
+import subprocess
 
 from PIL import Image
-import pytesseract
 
 from services.pages import Page
 
 
-tesseract_path = shutil.which("tesseract")
+def read_png(png_bytes: bytes) -> str:
+    """Read the text in a picture with Tesseract.
 
-if tesseract_path:
-    pytesseract.pytesseract.tesseract_cmd = tesseract_path
+    The picture goes in and the text comes out through memory ("stdin" and
+    "stdout"), so nothing from the document is written to disk.
+    """
+    result = subprocess.run(
+        ["tesseract", "stdin", "stdout"],
+        input=png_bytes,
+        capture_output=True,
+        check=True,
+    )
+
+    return result.stdout.decode("utf-8").strip()
 
 
 def extract_image_pages(file_bytes: bytes) -> list[Page]:
     """Read an image with OCR. An image counts as page 1."""
     image = Image.open(BytesIO(file_bytes))
 
-    image.load()
-
     if image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
 
-    text = pytesseract.image_to_string(image)
+    png = BytesIO()
+    image.save(png, format="PNG")
 
-    return [Page(number=1, text=text.strip())]
+    return [Page(number=1, text=read_png(png.getvalue()))]
